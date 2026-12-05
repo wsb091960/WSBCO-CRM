@@ -17,6 +17,8 @@ function fixture() {
   const triggers = [];
   const fields = [];
   const queued = [];
+  const mail = [];
+  let failMail = false;
   let status = 201;
 
   function add(type, title) {
@@ -60,11 +62,16 @@ function fixture() {
         return builder;
       },
     },
+    MailApp: { getRemainingDailyQuota: () => 1, sendEmail(message) {
+      mail.push(message);
+      if (failMail) throw new Error('Mail delivery uncertain');
+    } },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     UrlFetchApp: { fetch(url, options) {
       requests.push({ url, options });
       return { getResponseCode: () => status,
-        getContentText: () => JSON.stringify({ crm_contact_id: 1, crm_lesson_id: 'lesson-1' }) };
+        getContentText: () => JSON.stringify({ crm_contact_id: 1, crm_lesson_id: 'lesson-1',
+          invitation_url: 'https://golf-coach-pr31-r2-dev.onrender.com/learn/upload#token=' + 'a'.repeat(64) }) };
     } },
   });
   vm.runInContext(source, context);
@@ -85,7 +92,7 @@ function fixture() {
     };
   }
   return { context, properties, form, email, fields, triggers, requests, queued, response,
-    setStatus: value => { status = value; } };
+    mail, failMail: () => { failMail = true; }, setStatus: value => { status = value; } };
 }
 
 test('copied form gets required email and lesson-only consent with idempotent setup', () => {
@@ -146,4 +153,25 @@ test('eligible submission retries with the same CRM ID and stops after receipt',
     },
   });
   assert.equal(options.payload, f.requests[0].options.payload);
+});
+
+test('Google sends one Cloudflare invitation and holds uncertain mail for review', () => {
+  for (const uncertain of [false, true]) {
+    const f = fixture();
+    f.properties.set('VIDEO_DEV_CRM_ENDPOINT', 'https://wsbco-golf-intake-dev.test.workers.dev/golf/video-form');
+    f.context.setupDevelopmentVideoLesson();
+    const event = { response: f.response() };
+    if (uncertain) {
+      f.failMail();
+      assert.throws(() => f.context.onDevelopmentVideoLessonSubmit(event), /delivery uncertain/);
+      assert.throws(() => f.context.onDevelopmentVideoLessonSubmit(event), /Check Gmail/);
+    } else {
+      f.context.onDevelopmentVideoLessonSubmit(event);
+      f.context.onDevelopmentVideoLessonSubmit(event);
+    }
+    assert.equal(f.mail.length, 1);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.mail[0].to, 'student@example.com');
+    assert.match(f.mail[0].body, /#token=/);
+  }
 });

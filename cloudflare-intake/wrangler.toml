@@ -8,9 +8,3 @@ preview_urls = false
 binding = "DB"
 database_name = "wsbco-golf-intake-dev"
 database_id = "a8510a1a-5f4c-402f-b4ff-5c4cac42cc6a"
-
-[[send_email]]
-name = "EMAIL"
-
-[triggers]
-crons = ["*/5 * * * *"]

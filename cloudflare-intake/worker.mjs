@@ -18,10 +18,10 @@ async function authorized(request, env) {
   return difference === 0;
 }
 
-async function register(request, env) {
+async function register(request, env, fetchCoach) {
   if (!await authorized(request, env)) return json({ error: 'Unauthorized' }, 403);
   const contactId = Number(env.TEST_CONTACT_ID);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.TEST_STUDENT_EMAIL || '') ||
+  if (!env.COACH_SYNC_KEY || env.COACH_SYNC_KEY.length < 32 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(env.TEST_STUDENT_EMAIL || '') ||
       !/^[A-Za-z0-9_-]+$/.test(env.DEV_FORM_ID || '') ||
       !Number.isSafeInteger(contactId) || contactId < 1) {
     return json({ error: 'Development configuration incomplete' }, 503);
@@ -59,72 +59,38 @@ async function register(request, env) {
     'SELECT lesson_id, fingerprint, contact_id FROM registrations WHERE response_id = ?',
   ).bind(responseId).first();
   if (row.fingerprint !== fingerprint) return json({ error: 'Submission ID already used' }, 409);
+  const response = await fetchCoach(coachOrigin + '/integrations/crm/lessons', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'Content-Type': 'application/json', 'X-Intake-Key': env.COACH_SYNC_KEY },
+    body: JSON.stringify({
+      lesson_id: row.lesson_id, crm_contact_id: row.contact_id,
+      first_name: first, last_name: last, email, lesson_type: lessonType,
+    }),
+  });
+  if (!response.ok) return json({ error: 'Development invitation unavailable' }, 503);
+  const invitation = await response.json();
+  if (!Number.isFinite(invitation.expires_at) || invitation.expires_at <= Date.now() / 1000 ||
+      typeof invitation.url !== 'string' ||
+      !/^https:\/\/golf-coach-pr31-r2-dev\.onrender\.com\/learn\/upload#token=[a-f0-9]{64}$/.test(invitation.url)) {
+    return json({ error: 'Invalid development invitation' }, 503);
+  }
   return json({
     crm_contact_id: row.contact_id,
     crm_lesson_id: row.lesson_id,
     already_saved: result.meta.changes === 0,
+    invitation_url: invitation.url,
   }, 201);
 }
 
-export async function sendPending(env, fetchCoach = fetch) {
-  if (!env.MAIL_FROM || !env.COACH_SYNC_KEY || env.COACH_SYNC_KEY.length < 32) return;
-  const row = await env.DB.prepare(`
-    UPDATE registrations SET state = 'sending', attempts = attempts + 1
-    WHERE response_id = (
-      SELECT response_id FROM registrations WHERE state = 'pending' ORDER BY created_at LIMIT 1
-    ) AND state = 'pending' RETURNING *
-  `).first();
-  if (!row) return;
-  let state = 'review';
-  let sending = false;
-  try {
-    if (row.email !== env.TEST_STUDENT_EMAIL?.toLowerCase() ||
-        row.contact_id !== Number(env.TEST_CONTACT_ID)) throw new Error('Test configuration changed');
-    const response = await fetchCoach(coachOrigin + '/integrations/crm/lessons', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { 'Content-Type': 'application/json', 'X-Intake-Key': env.COACH_SYNC_KEY },
-      body: JSON.stringify({
-        lesson_id: row.lesson_id, crm_contact_id: row.contact_id,
-        first_name: row.first_name, last_name: row.last_name, email: row.email,
-        lesson_type: lessonType,
-      }),
-    });
-    if (!response.ok) {
-      if (response.status >= 500 && row.attempts < 5) state = 'pending';
-    } else {
-      const { url, expires_at: expires } = await response.json();
-      if (!Number.isFinite(expires) || expires <= Date.now() / 1000 ||
-          !url?.startsWith(coachOrigin + '/learn/upload#token=') ||
-          !/^[A-Za-z0-9_-]+$/.test(url.split('#token=')[1])) throw new Error('Invalid invitation');
-      sending = true;
-      await env.EMAIL.send({
-        from: env.MAIL_FROM, to: row.email, subject: 'Your free video golf lesson',
-        text: 'Your free video golf lesson is confirmed. Record two face-on and two down-the-line ' +
-          'clips, 5–15 seconds each. Use MP4 or MOV, up to 500 MB each.\n\n' +
-          'Open your private upload link: ' + url + '\n\nKeep this link private.',
-      });
-      state = 'sent';
-    }
-  } catch {
-    if (!sending && row.attempts < 5) state = 'pending';
-  }
-  // Hold uncertain sends for review so a retry cannot send a second invitation.
-  await env.DB.prepare('UPDATE registrations SET state = ? WHERE response_id = ?')
-    .bind(state, row.response_id).run();
-}
-
-export default {
-  async fetch(request, env) {
+export async function handleRequest(request, env, fetchCoach = fetch) {
     const path = new URL(request.url).pathname;
     if (path === '/health' && request.method === 'GET') return json({ status: 'ok' }, 200);
     if (path !== '/golf/video-form' || request.method !== 'POST') return json({ error: 'Not found' }, 404);
     try {
-      return await register(request, env);
+      return await register(request, env, fetchCoach);
     } catch {
       return json({ error: 'Registration unavailable' }, 503);
     }
-  },
-  scheduled(_event, env, context) {
-    context.waitUntil(sendPending(env));
-  },
-};
+}
+
+export default { fetch: (request, env) => handleRequest(request, env) };

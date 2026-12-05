@@ -23,11 +23,12 @@ function videoDevConfiguration_() {
       key.length < 32 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error('Configure the development CRM endpoint, webhook key and test mailbox.');
   }
-  return { form, endpoint, key, email, props };
+  return { form, endpoint, key, email, props, cloudflareDev };
 }
 
 function setupDevelopmentVideoLesson() {
-  const { form, props } = videoDevConfiguration_();
+  const config = videoDevConfiguration_();
+  const { form, props } = config;
   const items = form.getItems();
   const named = (...titles) => items.filter(item => titles.includes(item.getTitle()));
   const email = named('Email address', 'Email address (optional)');
@@ -49,6 +50,7 @@ function setupDevelopmentVideoLesson() {
   if (!props.getProperty('VIDEO_DEV_SYNC_START')) {
     props.setProperty('VIDEO_DEV_SYNC_START', new Date().toISOString());
   }
+  if (config.cloudflareDev) MailApp.getRemainingDailyQuota();
   const triggers = ScriptApp.getProjectTriggers();
   if (!triggers.some(trigger => trigger.getHandlerFunction() === 'onDevelopmentVideoLessonSubmit')) {
     ScriptApp.newTrigger('onDevelopmentVideoLessonSubmit').forForm(form).onFormSubmit().create();
@@ -98,7 +100,9 @@ function relayDevelopmentVideoLesson_(config, response) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) throw new Error('Development form relay is busy.');
   try {
-    if (config.props.getProperty(receipt)) return;
+    const status = config.props.getProperty(receipt);
+    if (status === 'sending') throw new Error('Check Gmail delivery before retrying this confirmation.');
+    if (status) return;
     const result = UrlFetchApp.fetch(config.endpoint, {
       method: 'post',
       contentType: 'application/json',
@@ -113,6 +117,22 @@ function relayDevelopmentVideoLesson_(config, response) {
     const saved = JSON.parse(result.getContentText());
     if (!Number.isInteger(saved.crm_contact_id) || saved.crm_contact_id < 1 || !saved.crm_lesson_id) {
       throw new Error('Development CRM did not confirm the registration.');
+    }
+    if (config.cloudflareDev) {
+      const link = saved.invitation_url;
+      if (typeof link !== 'string' ||
+          !/^https:\/\/golf-coach-pr31-r2-dev\.onrender\.com\/learn\/upload#token=[a-f0-9]{64}$/.test(link)) {
+        throw new Error('Invalid development invitation.');
+      }
+      if (MailApp.getRemainingDailyQuota() < 1) throw new Error('Google Mail quota is exhausted.');
+      config.props.setProperty(receipt, 'sending');
+      MailApp.sendEmail({
+        to: config.email,
+        subject: 'Your free video golf lesson',
+        body: 'Your free video golf lesson is confirmed. Record two face-on and two down-the-line ' +
+          'clips, 5–15 seconds each. Use MP4 or MOV, up to 500 MB each.\n\n' +
+          'Open your private upload link: ' + link + '\n\nKeep this link private.'
+      });
     }
     config.props.setProperty(receipt, 'saved');
   } finally {
