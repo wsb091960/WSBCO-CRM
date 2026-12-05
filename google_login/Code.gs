@@ -7,6 +7,7 @@
  */
 function appConfig_(name) {
   const apps = {
+    golf_dev: golfDevConfig_(),
     crm: {
       owner: 'williamsburton@gmail.com',
       audience: 'https://wsbco-crm.onrender.com',
@@ -26,7 +27,7 @@ function appConfig_(name) {
       returnUrl: 'https://www.busterball.com/'
     }
   };
-  return apps[name] || null;
+  return Object.prototype.hasOwnProperty.call(apps, name) ? apps[name] : null;
 }
 
 function doGet(e) {
@@ -70,4 +71,16 @@ function page_(body, title) {
     'p{color:#66705f;font-size:14px}button{width:100%;margin:20px 0 16px;background:#173e2e;border:0;border-radius:3px;color:white;padding:16px;font:500 14px system-ui;cursor:pointer}' +
     'small{display:block;color:#8a8d7d;font-size:11px}a{color:#173e2e}</style></head><body><main>' + body + '</main></body></html>';
   return HtmlService.createHtmlOutput(html).setTitle('WSBCO · ' + title).addMetaTag('viewport','width=device-width, initial-scale=1');
+}
+
+// Add this entry to the existing appConfig_ apps object, in a separate private deployment.
+function golfDevConfig_() {
+  return {
+    owner: 'williamsburton@gmail.com',
+    audience: 'https://golf-coach-pr31-r2-dev.onrender.com',
+    callback: 'https://golf-coach-pr31-r2-dev.onrender.com/auth/google/complete',
+    keyProperty: 'GOLF_DEV_GOOGLE_SIGNING_KEY',
+    label: 'WSBCO GOLF DEVELOPMENT', title: 'Development Coach Portal',
+    returnUrl: 'https://golf-coach-pr31-r2-dev.onrender.com/'
+  };
 }
