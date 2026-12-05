@@ -19,11 +19,17 @@ router, Lesson, Job = build(Base, Lead, GolfProfile, GolfInquiryReceipt, get_db,
 def map_response(response_id, answers):
     if answers.get("Lesson type") != "Free video golf lesson":
         raise ValueError("Use existing inquiry workflow")
+    email = answers.get("Email address", "").strip()
+    legacy_email = answers.get("Email address (optional)", "").strip()
+    if email and legacy_email and email.casefold() != legacy_email.casefold():
+        raise ValueError("Conflicting email fields")
+    if not (email or legacy_email):
+        raise ValueError("Registration email required")
     parts = answers["Your name"].strip().split(maxsplit=1)
     if len(parts) != 2 or answers.get("Lesson consent") != "I agree":
         raise ValueError("Name or explicit lesson consent missing")
     return Registration(submission_id=response_id, first_name=parts[0], last_name=parts[1],
-        phone=answers.get("Phone number", ""), email=answers.get("Email address (optional)", ""),
+        phone=answers.get("Phone number", ""), email=email or legacy_email,
         lesson_type="Free video golf lesson", experience=answers.get("Golf experience", ""),
         improvement_goal=answers.get("What would you like help with?", ""),
         lesson_consent=True, consent_version="video-v1", marketing_consent=False)

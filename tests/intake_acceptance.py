@@ -34,10 +34,16 @@ def main(coach):
             return client.post("/golf/video-form",json={"response_id":"synthetic-1","answers":answers},headers={"X-Golf-Form-Key":os.environ["GOLF_FORM_WEBHOOK_KEY"]})
         assert form(dict(data,**{"Lesson consent":""})).status_code==422
         assert form(dict(data,**{"Lesson type":"In-person private lesson"})).status_code==422
+        required = dict(data)
+        required["Email address"] = required.pop("Email address (optional)")
+        assert form(dict(required, **{"Email address":""})).status_code==422
+        assert form(dict(required, **{"Email address (optional)":"other@example.com"})).status_code==422
+        assert form(dict(required, **{"Lesson consent":"No"})).status_code==422
         def post(p):
             return client.post(path,json=p,headers={"X-Golf-Form-Key":os.environ["GOLF_FORM_WEBHOOK_KEY"]})
+        assert post(dict(payload,lesson_consent=1)).status_code==422
         with ThreadPoolExecutor(4) as pool:
-            replies=list(pool.map(post,[payload]*4))
+            replies=list(pool.map(form,[required]*4))
         assert all(r.status_code==201 for r in replies)
         assert sum(not r.json()["already_saved"] for r in replies)==1
         assert form(data).json()["already_saved"]

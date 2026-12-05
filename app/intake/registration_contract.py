@@ -16,6 +16,13 @@ class Registration(BaseModel):
     lesson_consent:Literal[True]
     marketing_consent:bool=False
     consent_version:str=Field(min_length=1,max_length=40)
+    @field_validator('lesson_consent', mode='before')
+    @classmethod
+    def explicit_consent(cls, value):
+        if value is not True:
+            raise ValueError('Explicit lesson consent is required')
+        return value
+
     @field_validator('email')
     @classmethod
     def email_check(cls,v):
