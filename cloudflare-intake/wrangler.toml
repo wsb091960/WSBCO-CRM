@@ -7,7 +7,7 @@ preview_urls = false
 [[d1_databases]]
 binding = "DB"
 database_name = "wsbco-golf-intake-dev"
-database_id = "REPLACE_WITH_DEV_D1_ID"
+database_id = "a8510a1a-5f4c-402f-b4ff-5c4cac42cc6a"
 
 [[send_email]]
 name = "EMAIL"
