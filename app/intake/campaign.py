@@ -1,0 +1,93 @@
+"""Development campaign. The existing general inquiry relay remains unchanged."""
+import json
+import os
+import time
+import uuid
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+from app.golf_integration import Base, Lead, GolfProfile, GolfInquiryReceipt, get_db, require_key
+from app.database import SessionLocal
+from .crm_adapter import build
+from .registration_contract import Registration
+from .email_queue import process, ORIGIN
+from .reminders import UploadStatus, schedule
+
+router, Lesson, Job = build(Base, Lead, GolfProfile, GolfInquiryReceipt, get_db, require_key)
+
+
+def map_response(response_id, answers):
+    if answers.get("Lesson type") != "Free video golf lesson":
+        raise ValueError("Use existing inquiry workflow")
+    parts = answers["Your name"].strip().split(maxsplit=1)
+    if len(parts) != 2 or answers.get("Lesson consent") != "I agree":
+        raise ValueError("Name or explicit lesson consent missing")
+    return Registration(submission_id=response_id, first_name=parts[0], last_name=parts[1],
+        phone=answers.get("Phone number", ""), email=answers.get("Email address (optional)", ""),
+        lesson_type="Free video golf lesson", experience=answers.get("Golf experience", ""),
+        improvement_goal=answers.get("What would you like help with?", ""),
+        lesson_consent=True, consent_version="video-v1", marketing_consent=False)
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def coach_request(action, payload):
+    key = os.environ["GOLF_INTAKE_SYNC_KEY"]
+    if len(key) < 32 or action not in ("lessons", "lesson-status"):
+        raise ValueError("Invalid intake configuration")
+    request = Request(ORIGIN + "/integrations/crm/" + action,
+        data=json.dumps(payload).encode(), headers={"X-Intake-Key": key, "Content-Type": "application/json"})
+    with build_opener(NoRedirect).open(request, timeout=25) as reply:
+        return json.load(reply)
+
+
+def tick(send, coach_email, now=None, call=coach_request):
+    """One worker pass. Inject the transport so acceptance cannot deliver real mail."""
+    now = time.time() if now is None else now
+    with SessionLocal() as db:
+        def provision(lesson_id, request_id):
+            lesson = db.get(Lesson, lesson_id)
+            p = Registration.model_validate_json(lesson.registration)
+            return call("lessons", dict(lesson_id=lesson_id, crm_contact_id=lesson.lead_id,
+                first_name=p.first_name, last_name=p.last_name, email=p.email, phone=p.phone,
+                primary_goal=p.improvement_goal, lesson_type=p.lesson_type, handedness=p.handedness))
+        def status(lesson_id):
+            data = call("lesson-status", {"lesson_id": lesson_id})
+            return UploadStatus(frozenset(data["verified"]), data["submitted"], data["expires_at"], data["access"])
+        schedule(db, Job, Lesson, status, now)
+        for lesson in db.scalars(select(Lesson).join(Job, Job.lesson_id == Lesson.id).where(
+                Lesson.status == "registered", Job.kind == "student", Job.state == "sent")):
+            try:
+                completed = status(lesson.id)
+            except Exception:
+                continue
+            if completed.submitted:
+                db.execute(insert(Job).values(id=str(uuid.uuid4()), lesson_id=lesson.id, kind="uploaded",
+                    state="pending", attempts=0, due=now).on_conflict_do_nothing(index_elements=["lesson_id","kind"]))
+                lesson.status = "submitted"
+        db.commit()
+        return process(db, Job, Lesson, provision, send, coach_email, now, status)
+
+from fastapi import Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+from .lesson_registration import register
+from .email_queue import enqueue
+
+
+class FormEvent(BaseModel):
+    response_id: str = Field(min_length=1, max_length=200)
+    answers: dict[str, str]
+
+
+@router.post("/video-form", status_code=201)
+def video_form(event: FormEvent, x_golf_form_key: str | None = Header(default=None), db=Depends(get_db)):
+    require_key(x_golf_form_key, "GOLF_FORM_WEBHOOK_KEY")
+    try:
+        payload = map_response(event.response_id, event.answers)
+    except (ValueError, KeyError):
+        raise HTTPException(422, "Review lesson selection, name, email and lesson consent") from None
+    return register(db, payload, Lead, GolfProfile, GolfInquiryReceipt, Lesson,
+                    lambda session, lesson_id: enqueue(session, Job, lesson_id))

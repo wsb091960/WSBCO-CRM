@@ -84,3 +84,11 @@ app.include_router(address_cleanup_router)
 app.include_router(golf_integration_router)
 app.include_router(auth_router)
 app.add_middleware(OwnerAuthMiddleware)
+
+# Never activate the development campaign in the production CRM.
+import os
+if os.getenv("GOLF_INTAKE_DEV") == "1" and os.getenv("RENDER_SERVICE_NAME") != "WSBCO-CRM":
+    from app.intake.campaign import router as registration_router
+    app.include_router(registration_router)
+    from app.intake.worker import configure
+    configure(app)
