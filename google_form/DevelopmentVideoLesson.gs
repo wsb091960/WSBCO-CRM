@@ -17,7 +17,9 @@ function videoDevConfiguration_() {
       form.getId() !== props.getProperty('VIDEO_DEV_FORM_ID')) {
     throw new Error('This script requires the configured development form copy.');
   }
-  if (!/^https:\/\/wsbco-crm-golf-dev(?:-[a-z0-9]+)?\.onrender\.com\/golf\/video-form$/.test(endpoint) ||
+  const renderDev = /^https:\/\/wsbco-crm-golf-dev(?:-[a-z0-9]+)?\.onrender\.com\/golf\/video-form$/.test(endpoint);
+  const cloudflareDev = /^https:\/\/wsbco-golf-intake-dev\.[a-z0-9-]+\.workers\.dev\/golf\/video-form$/.test(endpoint);
+  if ((!renderDev && !cloudflareDev) ||
       key.length < 32 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error('Configure the development CRM endpoint, webhook key and test mailbox.');
   }

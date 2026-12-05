@@ -1,0 +1,16 @@
+name = "wsbco-golf-intake-dev"
+main = "worker.mjs"
+compatibility_date = "2026-12-05"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wsbco-golf-intake-dev"
+database_id = "REPLACE_WITH_DEV_D1_ID"
+
+[[send_email]]
+name = "EMAIL"
+
+[triggers]
+crons = ["*/5 * * * *"]
