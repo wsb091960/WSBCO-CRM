@@ -11,13 +11,17 @@ from app.database import Base, get_db
 from app.models import Lead
 from app.golf_integration import router, GolfProfile, GolfInquiryReceipt
 from app.services.golf_intake_backup import backup_before_golf_intake
+from app.services.geocoding import GeocodingJob
+
+
+GOLF_TABLES = [model.__table__ for model in (Lead, GolfProfile, GolfInquiryReceipt, GeocodingJob)]
 
 
 @pytest.fixture
 def setup(monkeypatch):
     monkeypatch.setenv('GOLF_FORM_WEBHOOK_KEY', 'test-only-form-key')
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(engine, tables=GOLF_TABLES)
     with Session(engine) as db:
         app = FastAPI()
         app.include_router(router)
@@ -109,7 +113,7 @@ def test_backup_preserves_existing_database_and_runs_only_before_schema(tmp_path
     assert len(backups) == 1
     with sqlite3.connect(backups[0]) as db:
         assert db.execute('SELECT value FROM sentinel').fetchone()[0] == 'existing-contact'
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(engine, tables=GOLF_TABLES)
     backup_before_golf_intake(engine)
     assert len(list((tmp_path / 'backups').glob('*.db'))) == 1
     engine.dispose()
