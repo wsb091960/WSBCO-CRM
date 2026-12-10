@@ -76,7 +76,7 @@ def campaign(tmp_path, monkeypatch):
     def post(action,payload=None):
         body,h=signed(action,payload)
         return client.post('/golf/dev-mail/'+action,content=body,headers=h)
-    yield types.SimpleNamespace(c=c,client=client,register=register,post=post,signed=signed,calls=calls,Session=SessionLocal)
+    yield types.SimpleNamespace(c=c,client=client,register=register,post=post,signed=signed,calls=calls,Session=SessionLocal,original_tick=original)
     sys.modules.pop('app.intake.campaign',None)
     engine.dispose()
 

@@ -1,0 +1,7 @@
+# Signed CRM to Golf Coach isolated acceptance — 05C-05B-03
+
+Use the 05C-05B-03 package in DevLogs/Golf_Coach/Details. This test intentionally uses a disposable staging checkout, not the real app namespace or production database. The CRM source baseline is a88c087def548c8ebbd61e0d9e109c8490e8e123; Coach intake modules are from d12417fcab401346773855786a5ddfa3a5b751dc (PR #31). The package contains the archived 04B synthetic Coach host fixture as test_coach_isolated.py and the previous CRM tests. Copy tests/signed_cross_app_acceptance.py to the staged tests/test_signed_cross_app.py; use the modified test_mail_campaign_isolated.py from this commit. Do not copy Coach modules into the actual CRM checkout. Follow the package README for the commands and hash checks.
+
+The test runs the actual CRM queue and HTTP request construction against the actual Coach intake routes via an in-process transport, with synthetic host models, simulated owner identity, simulated media storage and captured mail. It covers signed claim/ack, registration idempotency, invitation and reminder, four video associations and analysis records, notification deduplication, and owner lifecycle. CRM remains submitted after Coach completes: the Coach lifecycle is the authoritative stage in the existing contract. No runtime behavior changed in this commit.
+
+Full host middleware, real browser playback, actual form submission, mail delivery and R2 verification remain live/full-checkout gates. No deployment or production changes authorized.
