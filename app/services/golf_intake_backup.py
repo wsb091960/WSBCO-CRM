@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+import os
 
 
 def backup_before_golf_intake(engine):
@@ -14,7 +15,12 @@ def backup_before_golf_intake(engine):
         has_schema = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='golf_inquiry_receipts'"
         ).fetchone()
-        if has_schema:
+        nonce_schema = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='golf_dev_mail_nonce'"
+        ).fetchone()
+        signed_dev = (os.getenv("RENDER_SERVICE_NAME") == "wsbco-crm-golf-dev"
+                      and os.getenv("GOLF_INTAKE_DEV") == "1")
+        if has_schema and (not signed_dev or nonce_schema):
             return
         destination = source.parent / "backups"
         destination.mkdir(exist_ok=True)
