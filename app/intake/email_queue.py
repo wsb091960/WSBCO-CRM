@@ -1,7 +1,7 @@
 """Development outbox: no credentials or invitation URLs persisted in queue."""
 import json, uuid
 from sqlalchemy import Column, String, Integer, Float, UniqueConstraint, select, update
-from .registration_contract import Registration
+from .registration_contract import Registration, approved_student_filter
 ORIGIN = 'https://golf-coach-pr31-r2-dev.onrender.com'
 from .reminders import eligible
 
@@ -29,10 +29,13 @@ def enqueue(db, Job, lesson_id):
         if not db.scalar(select(Job.id).where(Job.lesson_id==lesson_id,Job.kind==kind)):
             db.add(Job(id=str(uuid.uuid4()),lesson_id=lesson_id,kind=kind))
 
-def process(db, Job, Lesson, provision, send, coach_email, now, status_for=None):
+def process(db, Job, Lesson, provision, send, coach_email, now, status_for=None, test_student=None):
     """Claim one job durably. Interrupted/ambiguous sends stay held, never auto-replayed."""
     if not coach_email or '\n' in coach_email or '\r' in coach_email: raise ValueError('Coach email required')
-    job=db.scalar(select(Job).where(Job.state=='pending',Job.due<=now).order_by(Job.due,Job.id).limit(1))
+    query=select(Job).where(Job.state=='pending',Job.due<=now)
+    if test_student is not None:
+        query=query.join(Lesson,Lesson.id==Job.lesson_id).where(approved_student_filter(Lesson,test_student))
+    job=db.scalar(query.order_by(Job.due,Job.id).limit(1))
     if job is None: return None
     jid=job.id
     changed=db.execute(update(Job).where(Job.id==jid,Job.state=='pending',Job.due<=now).values(state='sending',attempts=Job.attempts+1)).rowcount

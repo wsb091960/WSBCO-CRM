@@ -4,6 +4,7 @@ from datetime import timezone
 import uuid
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
+from .registration_contract import approved_student_filter
 
 DAY=86400
 SLOTS=frozenset(('FO1','FO2','DTL1','DTL2'))
@@ -21,11 +22,14 @@ def eligible(status, now):
     return (not status.submitted and status.verified != SLOTS and
             status.expires_at > now and status.access in ('unused','redeemed'))
 
-def schedule(db, Job, Lesson, status_for, now):
+def schedule(db, Job, Lesson, status_for, now, test_student=None):
     """SQLite prototype: unique constraint makes repeated scheduling safe."""
     count=0
-    rows=db.execute(select(Lesson).join(Job,Job.lesson_id==Lesson.id).where(
-        Job.kind=='student',Job.state=='sent',Lesson.status=='registered')).scalars().all()
+    query=select(Lesson).join(Job,Job.lesson_id==Lesson.id).where(
+        Job.kind=='student',Job.state=='sent',Lesson.status=='registered')
+    if test_student is not None:
+        query=query.where(approved_student_filter(Lesson,test_student))
+    rows=db.execute(query).scalars().all()
     for lesson in rows:
         created=lesson.created_at
         if created.tzinfo is None: created=created.replace(tzinfo=timezone.utc)

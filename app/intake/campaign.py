@@ -9,7 +9,7 @@ from sqlalchemy.dialects.sqlite import insert
 from app.golf_integration import Base, Lead, GolfProfile, GolfInquiryReceipt, get_db, require_key
 from app.database import SessionLocal
 from .crm_adapter import build
-from .registration_contract import Registration
+from .registration_contract import Registration, approved_student_filter
 from .email_queue import process, ORIGIN
 from .reminders import UploadStatus, schedule
 
@@ -53,6 +53,7 @@ def coach_request(action, payload):
 def tick(send, coach_email, now=None, call=coach_request):
     """One worker pass. Inject the transport so acceptance cannot deliver real mail."""
     now = time.time() if now is None else now
+    test_student = os.environ["INTAKE_TEST_STUDENT"] if os.getenv("INTAKE_MAIL_PULL") == "1" else None
     with SessionLocal() as db:
         def provision(lesson_id, request_id):
             lesson = db.get(Lesson, lesson_id)
@@ -65,9 +66,12 @@ def tick(send, coach_email, now=None, call=coach_request):
         def status(lesson_id):
             data = call("lesson-status", {"lesson_id": lesson_id})
             return UploadStatus(frozenset(data["verified"]), data["submitted"], data["expires_at"], data["access"])
-        schedule(db, Job, Lesson, status, now)
-        for lesson in db.scalars(select(Lesson).join(Job, Job.lesson_id == Lesson.id).where(
-                Lesson.status == "registered", Job.kind == "student", Job.state == "sent")):
+        schedule(db, Job, Lesson, status, now, test_student=test_student)
+        submitted_query = select(Lesson).join(Job, Job.lesson_id == Lesson.id).where(
+                Lesson.status == "registered", Job.kind == "student", Job.state == "sent")
+        if test_student is not None:
+            submitted_query = submitted_query.where(approved_student_filter(Lesson, test_student))
+        for lesson in db.scalars(submitted_query):
             try:
                 completed = status(lesson.id)
             except Exception:
@@ -77,7 +81,7 @@ def tick(send, coach_email, now=None, call=coach_request):
                     state="pending", attempts=0, due=now).on_conflict_do_nothing(index_elements=["lesson_id","kind"]))
                 lesson.status = "submitted"
         db.commit()
-        return process(db, Job, Lesson, provision, send, coach_email, now, status)
+        return process(db, Job, Lesson, provision, send, coach_email, now, status, test_student=test_student)
 
 from fastapi import Depends, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -107,17 +111,9 @@ from sqlalchemy import update
 from .email_queue import AwaitingReceipt
 
 
-def mail_gate(x_dev_mail_key: str | None = Header(default=None)):
-    if (os.getenv("RENDER_SERVICE_NAME") != "wsbco-crm-golf-dev"
-            or os.getenv("GOLF_INTAKE_DEV") != "1"
-            or os.getenv("INTAKE_TEST_DELIVERY") != "0"
-            or os.getenv("INTAKE_MAIL_PULL") != "1"
-            or len(os.getenv("INTAKE_MAIL_PULL_KEY", "").strip()) < 32
-            or not os.getenv("GOLF_INTAKE_SYNC_KEY")
-            or not os.getenv("INTAKE_TEST_STUDENT")
-            or not os.getenv("INTAKE_TEST_COACH")):
-        raise HTTPException(404)
-    require_key(x_dev_mail_key, "INTAKE_MAIL_PULL_KEY")
+from .mail_signing import build_signed_gate
+
+mail_gate = build_signed_gate(Base, get_db)
 
 
 @router.post("/dev-mail/claim", dependencies=[Depends(mail_gate)])
@@ -141,9 +137,11 @@ class Receipt(BaseModel):
 @router.post("/dev-mail/ack", dependencies=[Depends(mail_gate)])
 def ack_mail(receipt: Receipt, db=Depends(get_db)):
     jid = str(receipt.id)
-    changed = db.execute(update(Job).where(Job.id == jid, Job.state == "awaiting_ack")
+    allowed = select(Lesson.id).where(approved_student_filter(Lesson, os.environ["INTAKE_TEST_STUDENT"]))
+    scope = Job.lesson_id.in_(allowed)
+    changed = db.execute(update(Job).where(Job.id == jid, Job.state == "awaiting_ack", scope)
                          .values(state=receipt.outcome)).rowcount
     db.commit()
-    if not changed and db.scalar(select(Job.state).where(Job.id == jid)) != receipt.outcome:
+    if not changed and db.scalar(select(Job.state).where(Job.id == jid, scope)) != receipt.outcome:
         raise HTTPException(409)
     return {"ok": True}

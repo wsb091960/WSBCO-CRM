@@ -40,3 +40,10 @@ class Registration(BaseModel):
     def nonblank(cls,v):
         if not v.strip(): raise ValueError('Required')
         return v.strip()
+
+
+def approved_student_filter(Lesson, email):
+    """SQL expression: ignore malformed or non-approved registration records."""
+    from sqlalchemy import case, func
+    return case((func.json_valid(Lesson.registration),
+                 func.json_extract(Lesson.registration, "$.email")), else_=None) == email
