@@ -1,6 +1,7 @@
 """Development outbox: no credentials or invitation URLs persisted in queue."""
 import json, uuid
 from sqlalchemy import Column, String, Integer, Float, UniqueConstraint, select, update
+from sqlalchemy.dialects.sqlite import insert
 from .registration_contract import Registration, approved_student_filter
 ORIGIN = 'https://golf-coach-pr31-r2-dev.onrender.com'
 from .reminders import eligible
@@ -24,10 +25,11 @@ def models(Base):
     return EmailJob
 
 def enqueue(db, Job, lesson_id):
-    # Called inside registration transaction; uniqueness is enforced by database.
+    # Atomic idempotent insert, including repeated calls before commit with autoflush off.
     for kind in ('student','coach'):
-        if not db.scalar(select(Job.id).where(Job.lesson_id==lesson_id,Job.kind==kind)):
-            db.add(Job(id=str(uuid.uuid4()),lesson_id=lesson_id,kind=kind))
+        db.execute(insert(Job).values(id=str(uuid.uuid4()), lesson_id=lesson_id,
+            kind=kind, state='pending', attempts=0, due=0)
+            .on_conflict_do_nothing(index_elements=['lesson_id','kind']))
 
 def process(db, Job, Lesson, provision, send, coach_email, now, status_for=None, test_student=None):
     """Claim one job durably. Interrupted/ambiguous sends stay held, never auto-replayed."""
