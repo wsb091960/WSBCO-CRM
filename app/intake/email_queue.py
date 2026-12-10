@@ -5,6 +5,9 @@ from .registration_contract import Registration
 ORIGIN = 'https://golf-coach-pr31-r2-dev.onrender.com'
 from .reminders import eligible
 
+class AwaitingReceipt(Exception):
+    """A pull transport must acknowledge delivery separately."""
+
 class NotAccepted(Exception):
     """Transport guarantees message was not accepted; safe to retry."""
 
@@ -74,6 +77,8 @@ def process(db, Job, Lesson, provision, send, coach_email, now, status_for=None)
         job.state='review'; db.commit(); return 'review'
     try:
         send(recipient,subject,body,jid)
+    except AwaitingReceipt:
+        job.state='awaiting_ack'
     except NotAccepted:
         job.state='pending' if job.attempts<5 else 'review'; job.due=now+60*2**job.attempts
     except Exception:

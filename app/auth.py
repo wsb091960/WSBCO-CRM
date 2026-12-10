@@ -91,7 +91,7 @@ def digest(value):
 
 
 def service_endpoint(path, method):
-    if os.getenv('GOLF_INTAKE_DEV') == '1' and os.getenv('RENDER_SERVICE_NAME') != 'WSBCO-CRM' and path in {'/golf/registrations', '/golf/video-form'} and method == 'POST':
+    if os.getenv('GOLF_INTAKE_DEV') == '1' and os.getenv('RENDER_SERVICE_NAME') != 'WSBCO-CRM' and path in {'/golf/registrations', '/golf/video-form', '/golf/dev-mail/claim', '/golf/dev-mail/ack'} and method == 'POST':
         return True
     # This isolated collection validates its own dedicated service token.
     if (path == '/api/senior-outreach/service/records' and method == 'GET') or (

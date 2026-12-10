@@ -57,6 +57,8 @@ def tick(send, coach_email, now=None, call=coach_request):
         def provision(lesson_id, request_id):
             lesson = db.get(Lesson, lesson_id)
             p = Registration.model_validate_json(lesson.registration)
+            if os.getenv("INTAKE_MAIL_PULL") == "1" and p.email != os.getenv("INTAKE_TEST_STUDENT"):
+                raise ValueError("Unexpected test student")
             return call("lessons", dict(lesson_id=lesson_id, crm_contact_id=lesson.lead_id,
                 first_name=p.first_name, last_name=p.last_name, email=p.email, phone=p.phone,
                 primary_goal=p.improvement_goal, lesson_type=p.lesson_type, handedness=p.handedness))
@@ -97,3 +99,51 @@ def video_form(event: FormEvent, x_golf_form_key: str | None = Header(default=No
         raise HTTPException(422, "Review lesson selection, name, email and lesson consent") from None
     return register(db, payload, Lead, GolfProfile, GolfInquiryReceipt, Lesson,
                     lambda session, lesson_id: enqueue(session, Job, lesson_id))
+
+
+# Explicit opt-in only. No public web app or stored message bodies.
+from fastapi.responses import JSONResponse
+from sqlalchemy import update
+from .email_queue import AwaitingReceipt
+
+
+def mail_gate(x_dev_mail_key: str | None = Header(default=None)):
+    if (os.getenv("RENDER_SERVICE_NAME") != "wsbco-crm-golf-dev"
+            or os.getenv("GOLF_INTAKE_DEV") != "1"
+            or os.getenv("INTAKE_TEST_DELIVERY") != "0"
+            or os.getenv("INTAKE_MAIL_PULL") != "1"
+            or len(os.getenv("INTAKE_MAIL_PULL_KEY", "").strip()) < 32
+            or not os.getenv("GOLF_INTAKE_SYNC_KEY")
+            or not os.getenv("INTAKE_TEST_STUDENT")
+            or not os.getenv("INTAKE_TEST_COACH")):
+        raise HTTPException(404)
+    require_key(x_dev_mail_key, "INTAKE_MAIL_PULL_KEY")
+
+
+@router.post("/dev-mail/claim", dependencies=[Depends(mail_gate)])
+def claim_mail():
+    message = {}
+    def capture(recipient, subject, body, jid):
+        if recipient not in (os.environ["INTAKE_TEST_STUDENT"], os.environ["INTAKE_TEST_COACH"]):
+            raise ValueError("Unexpected test recipient")
+        message.update(to=recipient, subject=subject, body=body, id=jid)
+        raise AwaitingReceipt()
+    state = tick(capture, os.environ["INTAKE_TEST_COACH"])
+    return JSONResponse(message if state == "awaiting_ack" else {},
+                        headers={"Cache-Control": "no-store"})
+
+
+class Receipt(BaseModel):
+    id: uuid.UUID
+    outcome: str = Field(pattern="^(sent|review)$")
+
+
+@router.post("/dev-mail/ack", dependencies=[Depends(mail_gate)])
+def ack_mail(receipt: Receipt, db=Depends(get_db)):
+    jid = str(receipt.id)
+    changed = db.execute(update(Job).where(Job.id == jid, Job.state == "awaiting_ack")
+                         .values(state=receipt.outcome)).rowcount
+    db.commit()
+    if not changed and db.scalar(select(Job.state).where(Job.id == jid)) != receipt.outcome:
+        raise HTTPException(409)
+    return {"ok": True}

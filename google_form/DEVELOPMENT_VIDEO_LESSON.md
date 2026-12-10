@@ -9,3 +9,11 @@ The corrected Reedsport flyer QR codes were verified against the existing public
 5. Open the approved student inbox and confirm receipt. On a phone, open the personalized link, submit the four synthetic clips and verify private playback and fullscreen. In the owner queue, advance the lesson through Under Review and Completed. Verify the coach notice in its approved inbox. Record only non-secret test results. Keep personalized links, message bodies and credentials out of acceptance logs.
 
 Run the relay contract tests with `node --test tests/test_development_video_form.cjs`. Run the CRM-to-Coach integration with `PYTHONPATH=. python tests/intake_acceptance.py /path/to/Golf-Coach`. These checks exercise the relay payload, application routes and captured delivery locally. Live acceptance requires the Google trigger and inbox evidence in steps 4 and 5.
+
+## Optional 05C development mail pickup
+
+This alternative needs separate live acceptance. Keep SMTP delivery off (INTAKE_TEST_DELIVERY=0). Before activation verify the queue contains only approved synthetic registrations. Configure a distinct random INTAKE_MAIL_PULL_KEY of at least 32 characters in CRM and the restricted development form script. Keep INTAKE_MAIL_PULL disabled on both sides until approved. Use the existing CRM test aliases and Coach sync key.
+
+Add DevelopmentMail.gs to the restricted copy only. Set VIDEO_DEV_MAIL_OWNER to the sending Google account and VIDEO_DEV_COACH_EMAIL and VIDEO_DEV_STUDENT_EMAIL to the two allowlisted aliases. Review the send-mail permission as owner. Enable INTAKE_MAIL_PULL=1 on both sides and run deliverDevelopmentMail manually once per queued message during acceptance. Verify inbox receipt separately. Only after acceptance consider a single owner time trigger. Never expose the script as a web app.
+
+Disable pickup on both sides to stop. Inspect awaiting_ack, sending and review jobs against the inbox before any manual recovery. A sent state indicates provider acceptance only. Never log message bodies or private links.
